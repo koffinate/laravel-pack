@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Session\TokenMismatchException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Uri;
 use Illuminate\Validation\ValidationException;
 use JsonException;
@@ -107,10 +108,47 @@ class KfnException extends \Exception implements Arrayable, IKfnException, Respo
             abort($this->rc->httpCode(), $this->getResponseMessage());
         }
 
+        $json = $this->safeJsonPayload();
+
         return $request->expectsJson()
-            ? response()->json($this->toArray(), $this->rc->httpCode())
-            : response()->make(json_encode($this->toArray(), JSON_THROW_ON_ERROR))
+            ? response($json, $this->rc->httpCode())
+                ->header('Content-Type', 'application/json')
+            : response()->make($json)
                 ->withException($this);
+    }
+
+    /**
+     * Encode toArray() aman-JSON: `debug.trace` hasil getTrace() bisa
+     * berisi Closure/resource (frame composable) yang tidak didukung
+     * json_encode — dengan JSON_THROW_ON_ERROR jadi JsonException yang
+     * fatal di dalam handler kesalahan sendiri.
+     *
+     * @return string
+     */
+    private function safeJsonPayload(): string
+    {
+        try {
+            return json_encode($this->toArray(), JSON_THROW_ON_ERROR);
+        }
+        catch (JsonException $e) {
+            toSentry($e);
+
+            // buang debug (sumber paling mungkin Closure), raw kedua
+            try {
+                return json_encode(
+                    Arr::except($this->toArray(), ['debug']),
+                    JSON_THROW_ON_ERROR
+                );
+            }
+            catch (JsonException) {
+                // payload minimal — badan bisa saja mengandung tipe tak terkandung
+                return json_encode([
+                    'rc' => $this->rc->name,
+                    'message' => $this->getMessage(),
+                    'timestamp' => now(),
+                ], JSON_PARTIAL_OUTPUT_ON_ERROR);
+            }
+        }
     }
 
     /** {@inheritdoc} */
