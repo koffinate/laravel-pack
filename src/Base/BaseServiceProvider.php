@@ -52,10 +52,21 @@ class BaseServiceProvider extends ServiceProvider
             if (! $dumpServerStarted) {
                 VarDumper::setHandler(function ($var, string|null $label = null) {
                     if ($label !== null) {
-                        $var = array_merge(['label' => $label], $var);
+                        $var = is_array($var)
+                            ? array_merge(['label' => $label], $var)
+                            : ['label' => $label, 'value' => $var];
                     }
 
-                    response()->json($var)->send();
+                    $json = json_encode(
+                        $var,
+                        JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE
+                    );
+
+                    response(
+                        is_string($json) ? $json : 'null',
+                        200,
+                        ['Content-Type' => 'application/json'],
+                    )->send();
                 });
             }
         }
